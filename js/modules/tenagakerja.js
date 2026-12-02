@@ -118,9 +118,14 @@ function renderTenagaKerjaTable() {
             + '<td style="text-align: right; font-weight: 800; color: var(--violet-main);">' + window.formatAppCurrency(t.totalBayar || 0) + '</td>'
             + '<td style="text-align: center;"><span class="prog-status-pill green">' + escapeHtml(t.statusBayar || 'Lunas') + '</span></td>'
             + '<td style="text-align: center; white-space: nowrap;">'
+            + '<div style="display: inline-flex; gap: 4px; align-items: center;">'
             + '<button class="btn-pill-action btn-pill-secondary" style="padding: 2px 8px;" onclick="openModalEditTenagaKerja(\'' + escapeHtml(t.pekerjaId) + '\')" title="Edit Data Upah">'
             + '<svg class="svg-icon-xs" viewBox="0 0 24 24"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg> Edit'
             + '</button>'
+            + '<button class="btn-pill-action" style="padding: 2px 8px; background: #fff1f2; color: #dc2626; border: 1px solid #fecdd3;" onclick="deleteTenagaKerja(\'' + escapeHtml(t.pekerjaId) + '\')" title="Hapus Data Upah">'
+            + '<svg class="svg-icon-xs" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg> Hapus'
+            + '</button>'
+            + '</div>'
             + '</td>';
         tbody.appendChild(tr);
     });
@@ -231,6 +236,26 @@ function submitEditTenagaKerja() {
     });
 }
 
+function deleteTenagaKerja(pekerjaId) {
+    var item = (tenagaKerjaLogs || []).find(function (t) { return t.pekerjaId === pekerjaId; });
+    var label = item ? (item.namaPekerja + ' (' + (window.formatAppCurrency ? window.formatAppCurrency(item.totalBayar || 0) : item.totalBayar) + ')') : pekerjaId;
+    if (!window.confirm('Yakin ingin menghapus data upah kerja "' + label + '"?\nTindakan ini tidak dapat dibatalkan.')) {
+        return;
+    }
+    showToast('Menghapus data upah...', 'success');
+    runBackend('apiDeleteTenagaKerja', [pekerjaId, window.currentUser], function (res) {
+        if (!res.success) {
+            showToast(res.message || 'Gagal menghapus data upah.', 'error');
+            return;
+        }
+        tenagaKerjaLogs = (tenagaKerjaLogs || []).filter(function (t) { return t.pekerjaId !== pekerjaId; });
+        renderTenagaKerjaTable();
+        showToast(res.message || 'Data upah berhasil dihapus.', 'success');
+    }, function (err) {
+        showToast('Gagal menghapus data upah: ' + (err.message || 'Koneksi terganggu'), 'error');
+    });
+}
+
 // Auto-fetch saat modul siap
 if (typeof document !== 'undefined') {
     setTimeout(fetchTenagaKerjaLogs, 300);
@@ -245,3 +270,4 @@ window.hitungEditUpahPreview = hitungEditUpahPreview;
 window.openModalEditTenagaKerja = openModalEditTenagaKerja;
 window.closeModalEditTenagaKerja = closeModalEditTenagaKerja;
 window.submitEditTenagaKerja = submitEditTenagaKerja;
+window.deleteTenagaKerja = deleteTenagaKerja;

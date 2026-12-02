@@ -347,17 +347,200 @@ window.initApp = async function () {
         window.startAgendaReminderChecker();
     }
 
-    // Cek koneksi Supabase & tampilkan toast status
+    // Cek koneksi Supabase & tarik status sinkronisasi cloud lintas perangkat
     if (window.SUPABASE_CONFIG && window.SUPABASE_CONFIG.isConfigured()) {
         window.checkSupabaseConnection().then(function (status) {
             if (status.connected) {
                 window.showToast('Terhubung ke database Supabase!', 'success');
+                if (typeof window.pullCloudSyncStates === 'function') {
+                    window.pullCloudSyncStates(function () {
+                        if (typeof window.initRealtimeCloudSync === 'function') {
+                            window.initRealtimeCloudSync();
+                        }
+                    });
+                }
             } else {
                 window.showToast('Supabase: ' + status.message, 'error');
             }
         });
     }
 };
+
+// ============================================================================
+// CROSS-DEVICE CLOUD SYNC ENGINE (HP <-> LAPTOP VIA SUPABASE)
+// ============================================================================
+window._lastCloudSyncTime = 0;
+window._cloudRealtimeChannel = null;
+window._cloudSyncDebounceTimer = null;
+
+window.pushCloudSyncState = function (key, value) {
+    if (!key || !window.supabaseClient || typeof window.runBackend !== 'function') return;
+    window.runBackend('apiSaveSyncState', [key, value], function () {}, function (err) {
+        console.warn('[CloudSync] Push warning (' + key + '):', err);
+    });
+};
+
+window.applySyncedStateMap = function (stateMap) {
+    if (!stateMap || typeof stateMap !== 'object') return;
+    var changedSettings = false;
+    var changedTabungan = false;
+    var changedCats = false;
+    var changedAlat = false;
+
+    try {
+        if (stateMap.app_settings && stateMap.app_settings.value) {
+            var nextSettings = stateMap.app_settings.value;
+            if (localStorage.getItem('bos_kroco_app_settings') !== nextSettings) {
+                localStorage.setItem('bos_kroco_app_settings', nextSettings);
+                changedSettings = true;
+            }
+        }
+        if (stateMap.multi_tabungan && stateMap.multi_tabungan.value) {
+            var nextTab = stateMap.multi_tabungan.value;
+            if (localStorage.getItem('bos_kroco_multi_tabungan') !== nextTab) {
+                localStorage.setItem('bos_kroco_multi_tabungan', nextTab);
+                changedTabungan = true;
+            }
+        }
+        if (stateMap.tabungan_mutasi && stateMap.tabungan_mutasi.value) {
+            var nextTabMut = stateMap.tabungan_mutasi.value;
+            if (localStorage.getItem('bos_kroco_tabungan_mutasi') !== nextTabMut) {
+                localStorage.setItem('bos_kroco_tabungan_mutasi', nextTabMut);
+                changedTabungan = true;
+            }
+        }
+        if (stateMap.grosir_map && stateMap.grosir_map.value) {
+            localStorage.setItem('bos_kroco_grosir_map', stateMap.grosir_map.value);
+        }
+        if (stateMap.custom_categories && stateMap.custom_categories.value) {
+            var nextCats = stateMap.custom_categories.value;
+            if (localStorage.getItem('bos_kroco_custom_categories') !== nextCats) {
+                localStorage.setItem('bos_kroco_custom_categories', nextCats);
+                changedCats = true;
+            }
+        }
+        if (stateMap.katalog_alat && stateMap.katalog_alat.value) {
+            var nextAlat = stateMap.katalog_alat.value;
+            if (localStorage.getItem('mafaza_katalog_alat') !== nextAlat) {
+                localStorage.setItem('mafaza_katalog_alat', nextAlat);
+                window.katalogAlat = JSON.parse(nextAlat);
+                changedAlat = true;
+            }
+        }
+        if (stateMap.receipt_settings && stateMap.receipt_settings.value) {
+            localStorage.setItem('receiptStoreSettings', stateMap.receipt_settings.value);
+        }
+        if (stateMap.hpp_rincian && stateMap.hpp_rincian.value) {
+            localStorage.setItem('bos_kroco_hpp_rincian', stateMap.hpp_rincian.value);
+            try { window.hppRincian = JSON.parse(stateMap.hpp_rincian.value); } catch (e) {}
+        }
+        if (stateMap.hpp_riwayat && stateMap.hpp_riwayat.value) {
+            localStorage.setItem('bos_kroco_hpp_riwayat', stateMap.hpp_riwayat.value);
+            try { window.hppRiwayatData = JSON.parse(stateMap.hpp_riwayat.value); } catch (e) {}
+        }
+        if (stateMap.clean_slate && stateMap.clean_slate.value) {
+            var cs = JSON.parse(stateMap.clean_slate.value);
+            if (cs && cs.cleared) localStorage.setItem('bos_kroco_data_cleared', cs.cleared);
+            if (cs && cs.prodMode) localStorage.setItem('mafaza_production_mode', cs.prodMode);
+        }
+    } catch (e) {
+        console.warn('[CloudSync] Apply state error:', e);
+    }
+
+    if (changedSettings && typeof window.updateAppCurrencyUI === 'function') {
+        window.updateAppCurrencyUI();
+    }
+    if (changedTabungan) {
+        if (typeof window.renderMultiTabunganUI === 'function') window.renderMultiTabunganUI();
+        if (typeof window.renderTabunganMutasiTable === 'function') window.renderTabunganMutasiTable();
+    }
+    if (changedCats && typeof window.refreshCategoryDropdowns === 'function') {
+        window.refreshCategoryDropdowns();
+    }
+    if (changedAlat && typeof window.renderAlatSewa === 'function') {
+        window.renderAlatSewa();
+    }
+};
+
+window.pullCloudSyncStates = function (cb) {
+    if (!window.supabaseClient || typeof window.runBackend !== 'function') {
+        if (cb) cb(false);
+        return;
+    }
+    window.runBackend('apiGetAllSyncStates', [], function (res) {
+        if (res && res.success && res.data) {
+            window.applySyncedStateMap(res.data);
+        }
+        if (cb) cb(true);
+    }, function () {
+        if (cb) cb(false);
+    });
+};
+
+window.syncAllModulesFromCloud = function (reason) {
+    if (!window.supabaseClient || !window.currentUser) return;
+    var nowMs = Date.now();
+    if (reason !== 'realtime' && reason !== 'login' && (nowMs - (window._lastCloudSyncTime || 0)) < 4000) {
+        return;
+    }
+    window._lastCloudSyncTime = nowMs;
+
+    window.pullCloudSyncStates(function () {
+        if (typeof window.fetchMasterProducts === 'function') window.fetchMasterProducts();
+        if (typeof window.refreshAllTransactions === 'function') window.refreshAllTransactions();
+        if (typeof window.loadPelangganData === 'function') window.loadPelangganData();
+        if (window.currentUser && ['Owner', 'Admin', 'Bendahara'].indexOf(window.currentUser.role) !== -1) {
+            if (typeof window.fetchKeuanganKas === 'function') window.fetchKeuanganKas();
+        }
+        if (typeof window.fetchTenagaKerjaLogs === 'function') window.fetchTenagaKerjaLogs();
+        if (typeof window.loadDashboardData === 'function') window.loadDashboardData();
+    });
+};
+
+window.initRealtimeCloudSync = function () {
+    var sb = window.supabaseClient;
+    if (!sb || typeof sb.channel !== 'function' || window._cloudRealtimeChannel) return;
+
+    var scheduleSync = function () {
+        if (!window.currentUser) return;
+        if (window._cloudSyncDebounceTimer) clearTimeout(window._cloudSyncDebounceTimer);
+        window._cloudSyncDebounceTimer = setTimeout(function () {
+            window.syncAllModulesFromCloud('realtime');
+        }, 700);
+    };
+
+    try {
+        window._cloudRealtimeChannel = sb
+            .channel('mafaza-erp-realtime')
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'keuangan_kas' }, scheduleSync)
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'penjualan' }, scheduleSync)
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'produk' }, scheduleSync)
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'stok_lokasi' }, scheduleSync)
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'pelanggan_toko' }, scheduleSync)
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'tenaga_kerja' }, scheduleSync)
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'audit_trail', filter: 'modul=eq.SYSTEM_SYNC' }, scheduleSync)
+            .subscribe();
+    } catch (e) {
+        console.warn('[CloudSync] Realtime subscription fallback to polling:', e);
+    }
+};
+
+// Auto-sync saat kembali ke aplikasi (HP/Laptop) atau setiap 45 detik saat tab aktif
+document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible' && window.currentUser) {
+        window.syncAllModulesFromCloud('visibility');
+    }
+});
+window.addEventListener('focus', function () {
+    if (window.currentUser) {
+        window.syncAllModulesFromCloud('focus');
+    }
+});
+setInterval(function () {
+    if (document.visibilityState === 'visible' && window.currentUser) {
+        window.syncAllModulesFromCloud('interval');
+    }
+}, 45000);
 
 document.addEventListener('DOMContentLoaded', function () {
     window.initLiveDeviceClock();

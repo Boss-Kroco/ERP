@@ -1075,10 +1075,12 @@ window.resetAllDataToCleanSlate = function () {
         localStorage.setItem('mafaza_catalog_products', '[]');
         localStorage.setItem('mafaza_katalog_alat', '[]');
 
-        // 4. Kosongkan kas
+        // 4. Kosongkan kas & tabungan multi-kurs
         window.allKeuanganKas = [];
         window.currentRawKasList = [];
         localStorage.setItem('mafaza_kas', '[]');
+        localStorage.setItem('bos_kroco_multi_tabungan', JSON.stringify({ YER: 0, SAR: 0, USD: 0, IDR: 0 }));
+        localStorage.setItem('bos_kroco_tabungan_mutasi', '[]');
 
         // 5. Kosongkan agenda
         window.DEFAULT_AGENDAS = [];
@@ -1111,6 +1113,12 @@ window.resetAllDataToCleanSlate = function () {
                 sb.from('audit_trail').delete().neq('log_id', '00000000')
             ]).then(function () {
                 console.log('[CleanSlate] Supabase tables wiped cleanly.');
+                if (typeof window.pushCloudSyncState === 'function') {
+                    window.pushCloudSyncState('clean_slate', { cleared: 'true', prodMode: 'true' });
+                    window.pushCloudSyncState('multi_tabungan', { YER: 0, SAR: 0, USD: 0, IDR: 0 });
+                    window.pushCloudSyncState('tabungan_mutasi', []);
+                    window.pushCloudSyncState('katalog_alat', []);
+                }
             }).catch(function (sbErr) {
                 console.warn('[CleanSlate] Supabase warning:', sbErr);
             });
@@ -1148,6 +1156,9 @@ function saveAppSettingsHelper(newObj) {
         if (raw) current = JSON.parse(raw);
         var merged = Object.assign({}, current, newObj);
         localStorage.setItem('bos_kroco_app_settings', JSON.stringify(merged));
+        if (typeof window.pushCloudSyncState === 'function') {
+            window.pushCloudSyncState('app_settings', merged);
+        }
     } catch (e) {
         console.warn('Gagal menyimpan app settings:', e);
     }

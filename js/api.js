@@ -269,15 +269,22 @@
                 }
 
                 var totalAsetStok = 0;
+                var stokGudangTotal = 0;
+                var stokEtalaseTotal = 0;
                 if (stokRes.data) {
                     stokRes.data.forEach(function (s) {
-                        totalAsetStok += (Number(s.gudang_produksi || 0) + Number(s.etalase_toko || 0)) * 10000;
+                        var sg = Number(s.gudang_produksi || 0);
+                        var se = Number(s.etalase_toko || 0);
+                        stokGudangTotal += sg;
+                        stokEtalaseTotal += se;
+                        totalAsetStok += (sg + se) * 10000;
                     });
                 }
 
                 var totalTransactions = pRes.data ? pRes.data.length : 0;
+                var hasKasRecords = Boolean(kasRes.data && kasRes.data.length > 0);
                 var saldoKas = 0;
-                if (kasRes.data && kasRes.data.length > 0) {
+                if (hasKasRecords) {
                     kasRes.data.forEach(function (k) {
                         var nom = Number(k.nominal || 0);
                         if (k.tipe === 'Masuk' || k.tipe === 'Tabungan Keluar') saldoKas += nom;
@@ -294,6 +301,9 @@
                     omzet: omzet,
                     pengeluaran: pengeluaran,
                     saldoKas: saldoKas,
+                    hasKasRecords: hasKasRecords,
+                    stokGudangTotal: stokGudangTotal,
+                    stokEtalaseTotal: stokEtalaseTotal,
                     labaBersih: labaBersih,
                     piutang: piutang,
                     hutang: hutang,
@@ -429,6 +439,9 @@
                         status: p.status
                     };
                 });
+                try {
+                    localStorage.setItem('bos_kroco_catalog_products', JSON.stringify(combined));
+                } catch (e) {}
                 return { success: true, data: combined, total: combined.length };
             }
 
@@ -500,6 +513,9 @@
                             hargaGrosir: Math.round(Number(pObj.hargaGrosir || 0))
                         };
                         localStorage.setItem('bos_kroco_grosir_map', JSON.stringify(wMap));
+                        if (typeof window.pushCloudSyncState === 'function') {
+                            window.pushCloudSyncState('grosir_map', wMap);
+                        }
                     } catch (e) {}
                 }
 
@@ -808,7 +824,8 @@
                     .order('created_at', { ascending: false })
                     .limit(300);
                 if (error) throw error;
-                var mapped = (data || []).map(function (d) {
+                var rawList = data || [];
+                var mapped = rawList.map(function (d) {
                     var rawTipe = d.tipe;
                     if (d.ref_id === 'TABUNGAN_MASUK' || (d.kategori && d.kategori.indexOf('Tabungan Masuk') !== -1)) {
                         rawTipe = 'Tabungan Masuk';
@@ -827,6 +844,18 @@
                         dicatatOleh: d.dicatat_oleh || '-'
                     };
                 });
+                // Hitung ulang saldoBerjalan secara kronologis (dari data terlama ke terbaru) agar selalu konsisten setelah edit/hapus
+                var runningKasSaldo = 0;
+                for (var ri = mapped.length - 1; ri >= 0; ri--) {
+                    var rec = mapped[ri];
+                    var recNom = Number(rec.nominal || 0);
+                    if (rec.tipe === 'Masuk' || rec.tipe === 'Tabungan Keluar') {
+                        runningKasSaldo += recNom;
+                    } else if (rec.tipe === 'Keluar' || rec.tipe === 'Tabungan Masuk') {
+                        runningKasSaldo -= recNom;
+                    }
+                    rec.saldoBerjalan = runningKasSaldo;
+                }
                 return { success: true, data: mapped };
             }
 
@@ -931,6 +960,7 @@
                 var { data, error } = await sb
                     .from('audit_trail')
                     .select('*')
+                    .neq('modul', 'SYSTEM_SYNC')
                     .order('created_at', { ascending: false })
                     .limit(50);
                 if (error) throw error;
@@ -995,9 +1025,23 @@
 
                 var { data: oldRec } = await sb.from('keuangan_kas').select('*').eq('kas_id', kasId).maybeSingle();
 
+                var rawTipUp = pKas.tipe || 'Masuk';
+                var dbTipeUp = rawTipUp;
+                var refIdUp = (oldRec && oldRec.ref_id) ? oldRec.ref_id : 'MANUAL';
+                if (rawTipUp === 'Tabungan Masuk') {
+                    dbTipeUp = 'Keluar';
+                    refIdUp = 'TABUNGAN_MASUK';
+                } else if (rawTipUp === 'Tabungan Keluar') {
+                    dbTipeUp = 'Masuk';
+                    refIdUp = 'TABUNGAN_KELUAR';
+                } else if (refIdUp === 'TABUNGAN_MASUK' || refIdUp === 'TABUNGAN_KELUAR') {
+                    refIdUp = 'MANUAL';
+                }
+
                 var updates = {
                     tanggal: pKas.tanggal,
-                    tipe: pKas.tipe,
+                    tipe: dbTipeUp,
+                    ref_id: refIdUp,
                     kategori: pKas.kategori,
                     nominal: Number(pKas.nominal || 0),
                     keterangan: pKas.keterangan || '-',
@@ -1016,7 +1060,7 @@
                         modul: 'KeuanganKas',
                         aksi: 'EDIT_KAS',
                         nilai_lama: oldRec ? (oldRec.tipe + ' Rp ' + oldRec.nominal + ' (' + oldRec.kategori + ')') : '-',
-                        nilai_baru: updates.tipe + ' Rp ' + updates.nominal + ' (' + updates.kategori + ')',
+                        nilai_baru: rawTipUp + ' Rp ' + updates.nominal + ' (' + updates.kategori + ')',
                         keterangan: 'Pembaruan mutasi kas ' + kasId + ': ' + updates.keterangan
                     }]);
                 } catch (e) {
@@ -1024,6 +1068,72 @@
                 }
 
                 return { success: true, message: 'Mutasi kas ' + kasId + ' berhasil diperbarui.' };
+            }
+
+            case 'apiDeleteKasManual': {
+                var delKasId = args[0];
+                var uSession = args[1] || window.currentUser;
+                if (!delKasId) return { success: false, message: 'ID kas tidak valid.' };
+
+                var { data: oldKas } = await sb.from('keuangan_kas').select('*').eq('kas_id', delKasId).maybeSingle();
+                var { error: delKasErr } = await sb.from('keuangan_kas').delete().eq('kas_id', delKasId);
+                if (delKasErr) throw delKasErr;
+
+                try {
+                    await sb.from('audit_trail').insert([{
+                        log_id: 'LOG-' + Date.now(),
+                        waktu: new Date().toISOString(),
+                        user_id: uSession ? uSession.userId : 'USR',
+                        nama_user: uSession ? (uSession.namaLengkap || uSession.username) : 'Pengguna',
+                        modul: 'KeuanganKas',
+                        aksi: 'HAPUS_KAS',
+                        nilai_lama: oldKas ? (oldKas.tipe + ' Rp ' + oldKas.nominal + ' (' + oldKas.kategori + ')') : delKasId,
+                        nilai_baru: 'DIHAPUS',
+                        keterangan: 'Penghapusan mutasi kas ' + delKasId
+                    }]);
+                } catch (e) {}
+
+                return { success: true, message: 'Mutasi kas ' + delKasId + ' berhasil dihapus.' };
+            }
+
+            case 'apiSaveSyncState': {
+                var syncKey = args[0];
+                var syncVal = args[1];
+                if (!syncKey) return { success: false };
+                var logId = 'SYNC_' + String(syncKey).toUpperCase().replace(/[^A-Z0-9_]/g, '_');
+                var serialized = (typeof syncVal === 'string') ? syncVal : JSON.stringify(syncVal);
+                var nowIso = new Date().toISOString();
+                var { error: syncErr } = await sb.from('audit_trail').upsert([{
+                    log_id: logId,
+                    waktu: nowIso,
+                    user_id: 'SYSTEM',
+                    nama_user: 'CloudSync',
+                    modul: 'SYSTEM_SYNC',
+                    aksi: String(syncKey),
+                    nilai_lama: '-',
+                    nilai_baru: serialized,
+                    keterangan: 'Cloud state sync: ' + syncKey
+                }], { onConflict: 'log_id' });
+                if (syncErr) throw syncErr;
+                return { success: true };
+            }
+
+            case 'apiGetAllSyncStates': {
+                var { data: syncRows, error: syncFetchErr } = await sb
+                    .from('audit_trail')
+                    .select('log_id, aksi, nilai_baru, waktu')
+                    .eq('modul', 'SYSTEM_SYNC');
+                if (syncFetchErr) throw syncFetchErr;
+                var stateMap = {};
+                (syncRows || []).forEach(function (r) {
+                    if (r.aksi && r.nilai_baru !== undefined && r.nilai_baru !== null) {
+                        stateMap[r.aksi] = {
+                            value: r.nilai_baru,
+                            updatedAt: r.waktu
+                        };
+                    }
+                });
+                return { success: true, data: stateMap };
             }
 
             case 'apiUpdateProduct': {
@@ -1051,6 +1161,9 @@
                             hargaGrosir: Number(pProd.hargaGrosir || 0)
                         };
                         localStorage.setItem('bos_kroco_grosir_map', JSON.stringify(wMap));
+                        if (typeof window.pushCloudSyncState === 'function') {
+                            window.pushCloudSyncState('grosir_map', wMap);
+                        }
                     } catch (e) {}
                 }
 
@@ -1267,6 +1380,31 @@
                 }
 
                 return { success: true, message: 'Data upah ' + pTk.namaPekerja + ' berhasil diperbarui.' };
+            }
+
+            case 'apiDeleteTenagaKerja': {
+                var delTkId = args[0];
+                var uSession = args[1] || window.currentUser;
+                if (!delTkId) return { success: false, message: 'ID pekerja tidak valid.' };
+
+                var { error: delTkErr } = await sb.from('tenaga_kerja').delete().eq('pekerja_id', delTkId);
+                if (delTkErr) throw delTkErr;
+
+                try {
+                    await sb.from('audit_trail').insert([{
+                        log_id: 'LOG-' + Date.now(),
+                        waktu: new Date().toISOString(),
+                        user_id: uSession ? uSession.userId : 'USR',
+                        nama_user: uSession ? (uSession.namaLengkap || uSession.username) : 'Pengguna',
+                        modul: 'TenagaKerja',
+                        aksi: 'HAPUS_UPAH',
+                        nilai_lama: delTkId,
+                        nilai_baru: 'DIHAPUS',
+                        keterangan: 'Penghapusan data upah pekerja ' + delTkId
+                    }]);
+                } catch (e) {}
+
+                return { success: true, message: 'Data upah ' + delTkId + ' berhasil dihapus.' };
             }
 
             case 'apiGenerateDocumentPdf': {
@@ -1620,6 +1758,21 @@
             }
             window.addMockAuditLog('Penjualan', 'EDIT_TRANSAKSI', '-', String(pTrx.price || ''), 'Edit transaksi penjualan: ' + (pTrx.trxId || ''), args[1]);
             successCb({ success: true, message: 'Transaksi ' + (pTrx.trxId || '') + ' berhasil diperbarui.' });
+        } else if (functionName === 'apiDeleteKasManual') {
+            var delKasId = args[0];
+            if (window.mockKeuanganKas) {
+                window.mockKeuanganKas = window.mockKeuanganKas.filter(function (k) { return k.kasId !== delKasId; });
+            }
+            window.addMockAuditLog('Kas', 'HAPUS_KAS', delKasId, 'DIHAPUS', 'Hapus mutasi kas: ' + delKasId, args[1]);
+            successCb({ success: true, message: 'Mutasi kas ' + delKasId + ' berhasil dihapus.' });
+        } else if (functionName === 'apiDeleteTenagaKerja') {
+            var delTkId = args[0];
+            if (window.mockTenagaKerjaLogs) {
+                window.mockTenagaKerjaLogs = window.mockTenagaKerjaLogs.filter(function (t) { return t.pekerjaId !== delTkId; });
+                try { localStorage.setItem('bos_kroco_mock_tk', JSON.stringify(window.mockTenagaKerjaLogs)); } catch (e) {}
+            }
+            window.addMockAuditLog('TenagaKerja', 'HAPUS_UPAH', delTkId, 'DIHAPUS', 'Hapus data upah: ' + delTkId, args[1]);
+            successCb({ success: true, message: 'Data upah ' + delTkId + ' berhasil dihapus.' });
         } else if (functionName === 'apiUpdateKasManual') {
             var pKasUp = args[0] || {};
             var listKas = window.mockKeuanganKas || [];

@@ -29,6 +29,9 @@ window.saveCustomCategory = function(catName) {
     if (!cats.includes(catName.trim())) {
         cats.push(catName.trim());
         try { localStorage.setItem('bos_kroco_custom_categories', JSON.stringify(cats)); } catch(e){}
+        if (typeof window.pushCloudSyncState === 'function') {
+            window.pushCloudSyncState('custom_categories', cats);
+        }
     }
     window.refreshCategoryDropdowns();
 };

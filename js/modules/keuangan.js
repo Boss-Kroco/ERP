@@ -35,6 +35,9 @@ window.saveMultiTabunganBalances = function(balances) {
     try {
         localStorage.setItem("bos_kroco_multi_tabungan", JSON.stringify(balances));
     } catch(e) {}
+    if (typeof window.pushCloudSyncState === "function") {
+        window.pushCloudSyncState("multi_tabungan", balances);
+    }
     window.renderMultiTabunganUI();
 };
 
@@ -65,9 +68,13 @@ window.addTabunganMutasi = function(mutasi) {
         dicatatOleh: (window.currentUser && (window.currentUser.namaLengkap || window.currentUser.username)) || "Bendahara"
     };
     list.unshift(record);
+    var trimmedList = list.slice(0, 100);
     try {
-        localStorage.setItem("bos_kroco_tabungan_mutasi", JSON.stringify(list.slice(0, 100)));
+        localStorage.setItem("bos_kroco_tabungan_mutasi", JSON.stringify(trimmedList));
     } catch(e) {}
+    if (typeof window.pushCloudSyncState === "function") {
+        window.pushCloudSyncState("tabungan_mutasi", trimmedList);
+    }
     window.renderTabunganMutasiTable();
 };
 
@@ -401,9 +408,14 @@ function renderKeuanganTable(items) {
             + '<td style="text-align: right; font-weight: 800; color: var(--violet-main);">' + window.formatAppCurrency(k.saldoBerjalan || 0) + '</td>'
             + '<td><small style="font-weight: 600; color: var(--text-main);">' + escapeHtml(k.dicatatOleh || '-') + '</small></td>'
             + '<td class="sticky-action-col" style="text-align: center; white-space: nowrap;">'
+            + '<div style="display: inline-flex; gap: 4px; align-items: center;">'
             + '<button class="btn-pill-action btn-pill-secondary" style="padding: 2px 8px;" onclick="openModalEditKas(\'' + escapeHtml(k.kasId) + '\')" title="Edit Transaksi Kas">'
             + '<svg class="svg-icon-xs" viewBox="0 0 24 24"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg> Edit'
             + '</button>'
+            + '<button class="btn-pill-action" style="padding: 2px 8px; background: #fff1f2; color: #dc2626; border: 1px solid #fecdd3;" onclick="deleteKasManual(\'' + escapeHtml(k.kasId) + '\')" title="Hapus Transaksi Kas">'
+            + '<svg class="svg-icon-xs" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg> Hapus'
+            + '</button>'
+            + '</div>'
             + '</td>';
 
         tbody.appendChild(tr);
@@ -552,7 +564,7 @@ function toggleKasFormCollapse() {
     }
 }
 
-function resetKasForm() {
+function resetKasForm(preserveTipe) {
     var nominalInput = document.getElementById('kasNominal');
     var kategoriInput = document.getElementById('kasKategori');
     var keteranganInput = document.getElementById('kasKeterangan');
@@ -561,7 +573,12 @@ function resetKasForm() {
     if (nominalInput) nominalInput.value = '';
     if (kategoriInput) kategoriInput.value = '';
     if (keteranganInput) keteranganInput.value = '';
-    if (tipeSelect) tipeSelect.value = 'Keluar';
+    if (tipeSelect && !preserveTipe) {
+        tipeSelect.value = 'Keluar';
+    }
+    if (typeof window.onKasTipeChanged === 'function') {
+        window.onKasTipeChanged();
+    }
 }
 
 function submitKasManual() {
@@ -586,7 +603,7 @@ function submitKasManual() {
             return;
         }
         showToast(res.message, 'success');
-        resetKasForm();
+        resetKasForm(true);
 
         // Refresh tabel mutasi kas dan metrik
         fetchKeuanganKas();
@@ -689,7 +706,10 @@ function openModalEditKas(kasId) {
     var elKat = document.getElementById('editKasKategori');
     if (elKat) elKat.value = item.kategori || '';
     var elNom = document.getElementById('editKasNominal');
-    if (elNom) elNom.value = item.nominal || 0;
+    if (elNom) {
+        var nomInCurr = (typeof window.toAppCurrency === 'function') ? window.toAppCurrency(item.nominal || 0) : (item.nominal || 0);
+        elNom.value = nomInCurr;
+    }
     var elKet = document.getElementById('editKasKeterangan');
     if (elKet) elKet.value = item.keterangan || '';
     var elOleh = document.getElementById('editKasDicatatOleh');
@@ -706,12 +726,14 @@ function closeModalEditKas() {
 
 function submitEditKas() {
     var kasId = document.getElementById('editKasId').value;
+    var rawNominal = parseFloat(document.getElementById('editKasNominal').value) || 0;
+    var baseNominal = Math.round((typeof window.fromAppCurrency === 'function') ? window.fromAppCurrency(rawNominal) : rawNominal);
     var payload = {
         kasId: kasId,
         tanggal: document.getElementById('editKasTanggal').value.trim(),
         tipe: document.getElementById('editKasTipe').value,
         kategori: document.getElementById('editKasKategori').value.trim(),
-        nominal: parseFloat(document.getElementById('editKasNominal').value) || 0,
+        nominal: baseNominal,
         keterangan: document.getElementById('editKasKeterangan').value.trim(),
         dicatatOleh: document.getElementById('editKasDicatatOleh').value.trim()
     };
@@ -724,21 +746,8 @@ function submitEditKas() {
             return;
         }
 
-        // Update di allKeuanganKas
-        for (var i = 0; i < allKeuanganKas.length; i++) {
-            if (allKeuanganKas[i].kasId === kasId) {
-                allKeuanganKas[i].tanggal = payload.tanggal;
-                allKeuanganKas[i].tipe = payload.tipe;
-                allKeuanganKas[i].kategori = payload.kategori;
-                allKeuanganKas[i].nominal = payload.nominal;
-                allKeuanganKas[i].keterangan = payload.keterangan;
-                allKeuanganKas[i].dicatatOleh = payload.dicatatOleh;
-                break;
-            }
-        }
-
         closeModalEditKas();
-        filterKeuanganKas();
+        fetchKeuanganKas();
         showToast(res.message || 'Mutasi kas berhasil diperbarui.', 'success');
 
         // Muat ulang ringkasan keuangan dashboard jika ada
@@ -748,6 +757,43 @@ function submitEditKas() {
     }, function (err) {
         showToast('Gagal update kas: ' + (err.message || 'Koneksi terganggu'), 'error');
     });
+}
+
+function deleteKasManual(kasId) {
+    var item = (allKeuanganKas || []).find(function (k) { return k.kasId === kasId; })
+        || (currentFilteredKas || []).find(function (k) { return k.kasId === kasId; });
+
+    var nomText = item && typeof window.formatAppCurrency === 'function' ? window.formatAppCurrency(item.nominal || 0) : (item ? item.nominal : '');
+    var label = item ? ((item.kategori || '-') + ' (' + (item.tipe || '-') + ' - ' + nomText + ')') : kasId;
+    if (!window.confirm('Yakin ingin MENGHAPUS transaksi kas:\n\n' + label + '\nID: ' + kasId + '\n\nSaldo kas operasional akan dihitung ulang otomatis.')) {
+        return;
+    }
+
+    showToast('Menghapus transaksi kas...', 'success');
+    runBackend('apiDeleteKasManual', [kasId, window.currentUser], function (res) {
+        if (!res.success) {
+            showToast(res.message || 'Gagal menghapus mutasi kas.', 'error');
+            return;
+        }
+
+        allKeuanganKas = (allKeuanganKas || []).filter(function (k) { return k.kasId !== kasId; });
+        window.allKeuanganKas = allKeuanganKas;
+        fetchKeuanganKas();
+        showToast(res.message || 'Mutasi kas berhasil dihapus.', 'success');
+
+        if (typeof window.loadDashboardData === 'function') {
+            window.loadDashboardData();
+        }
+    }, function (err) {
+        showToast('Gagal menghapus kas: ' + (err.message || 'Koneksi terganggu'), 'error');
+    });
+}
+
+function deleteKasFromEditModal() {
+    var kasId = document.getElementById('editKasId') ? document.getElementById('editKasId').value : '';
+    if (!kasId) return;
+    closeModalEditKas();
+    deleteKasManual(kasId);
 }
 
 // Export functions to global window
@@ -763,6 +809,8 @@ window.exportKeuanganCSV = exportKeuanganCSV;
 window.openModalEditKas = openModalEditKas;
 window.closeModalEditKas = closeModalEditKas;
 window.submitEditKas = submitEditKas;
+window.deleteKasManual = deleteKasManual;
+window.deleteKasFromEditModal = deleteKasFromEditModal;
 
 window.getSaldoKasOperasional = function() {
     if (typeof window._currentSaldoKasOperasional === 'number') {

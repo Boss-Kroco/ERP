@@ -23,11 +23,13 @@ window.refreshAllTransactions = async function() {
     }
 
     var list = [];
-    if (window.SUPABASE_CONFIG && window.SUPABASE_CONFIG.isConfigured()) {
+    var sbAuthoritative = false;
+    if (window.SUPABASE_CONFIG && window.SUPABASE_CONFIG.isConfigured() && window.supabaseClient) {
         try {
             var sb = window.supabaseClient;
             var res = await sb.from('penjualan').select('*').order('created_at', { ascending: false }).limit(500);
-            if (!res.error && res.data && res.data.length > 0) {
+            if (!res.error && Array.isArray(res.data)) {
+                sbAuthoritative = true;
                 list = res.data.map(function(p) {
                     var items = [];
                     if (Array.isArray(p.item_list_json)) items = p.item_list_json;
@@ -63,15 +65,26 @@ window.refreshAllTransactions = async function() {
         }
     }
 
-    // Gabungkan dengan transaksi in-memory POS jika belum masuk server
     var isCleared = localStorage.getItem('bos_kroco_data_cleared') === 'true' || localStorage.getItem('mafaza_production_mode') === 'true';
-    if (!isCleared && window.orderTransactions && Array.isArray(window.orderTransactions)) {
-        window.orderTransactions.forEach(function(memTrx) {
-            var exists = list.some(function(item) { return item.id === memTrx.id; });
-            if (!exists) {
-                list.unshift(memTrx);
-            }
-        });
+    if (!sbAuthoritative) {
+        // Fallback offline/mock: gunakan memori jika server tidak merespons
+        if (!isCleared && window.orderTransactions && Array.isArray(window.orderTransactions)) {
+            window.orderTransactions.forEach(function(memTrx) {
+                var exists = list.some(function(item) { return item.id === memTrx.id; });
+                if (!exists) {
+                    list.unshift(memTrx);
+                }
+            });
+        }
+    } else {
+        // Server Supabase otoritatif: hanya pertahankan item lokal yang benar-benar menunggu sinkronisasi
+        if (window.orderTransactions && Array.isArray(window.orderTransactions)) {
+            window.orderTransactions.forEach(function(memTrx) {
+                if (memTrx && memTrx._pendingSync && !list.some(function(item) { return item.id === memTrx.id; })) {
+                    list.unshift(memTrx);
+                }
+            });
+        }
     }
 
     // Jika mode bersih aktif, jangan biarkan data dummy TRX-20260905 masuk
@@ -79,15 +92,13 @@ window.refreshAllTransactions = async function() {
         list = list.filter(function(item) {
             return item.id && !item.id.startsWith('TRX-20260905');
         });
-        if (window.orderTransactions) {
-            window.orderTransactions = window.orderTransactions.filter(function(item) {
-                return item.id && !item.id.startsWith('TRX-20260905');
-            });
-        }
     }
 
     window._semuaTransaksiList = list;
     window.orderTransactions = list;
+    try {
+        localStorage.setItem('bos_kroco_cached_orders', JSON.stringify(list));
+    } catch (e) {}
 
     // Render tabel dan metrik
     window.applyTransaksiFilters();

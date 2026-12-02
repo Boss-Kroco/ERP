@@ -602,6 +602,9 @@ window.simpanHppBaru = function() {
     try {
         localStorage.setItem('bos_kroco_hpp_rincian', JSON.stringify(window.hppRincian));
     } catch(e) {}
+    if (typeof window.pushCloudSyncState === 'function') {
+        window.pushCloudSyncState('hpp_rincian', window.hppRincian);
+    }
     
     var payload = {
         produkId: prd.produkId,
@@ -658,6 +661,9 @@ window.simpanHppBaru = function() {
             try {
                 localStorage.setItem('bos_kroco_hpp_riwayat', JSON.stringify(window.hppRiwayatData));
             } catch(e) {}
+            if (typeof window.pushCloudSyncState === 'function') {
+                window.pushCloudSyncState('hpp_riwayat', window.hppRiwayatData);
+            }
 
             if(window.populateProductDropdowns) window.populateProductDropdowns();
             if(window.renderMasterProdukTable) window.renderMasterProdukTable();

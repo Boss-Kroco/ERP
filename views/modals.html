@@ -1088,8 +1088,10 @@
                         <label style="font-size: 11.5px; font-weight: 700; color: var(--text-muted);">Tipe Kas</label>
                         <select class="search-filter-input" style="width: 100%; margin-top: 4px;" id="editKasTipe"
                             required>
-                            <option value="Masuk">🟢 Kas Masuk (Pemasukan)</option>
-                            <option value="Keluar">🔴 Kas Keluar (Pengeluaran)</option>
+                            <option value="Masuk">Kas Masuk (Pemasukan)</option>
+                            <option value="Keluar">Kas Keluar (Pengeluaran)</option>
+                            <option value="Tabungan Masuk">Kas Keluar -> Masuk Tabungan (Nabung)</option>
+                            <option value="Tabungan Keluar">Tabungan Keluar -> Masuk Kas (Tarik)</option>
                         </select>
                     </div>
                 </div>
@@ -1124,17 +1126,24 @@
                         id="editKasDicatatOleh" placeholder="Nama petugas">
                 </div>
 
-                <div style="display: flex; justify-content: flex-end; gap: 10px;">
-                    <button type="button" class="btn-pill-action btn-pill-secondary"
-                        onclick="closeModalEditKas()">Batal</button>
-                    <button type="submit" class="btn-pill-action btn-pill-primary">
-                        <svg class="svg-icon-sm" viewBox="0 0 24 24">
-                            <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
-                            <polyline points="17 21 17 13 7 13 7 21" />
-                            <polyline points="7 3 7 8 15 8" />
-                        </svg>
-                        Simpan Perubahan
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
+                    <button type="button" class="btn-pill-action" style="background: #fff1f2; color: #dc2626; border: 1px solid #fecdd3;"
+                        onclick="deleteKasFromEditModal()">
+                        <svg class="svg-icon-xs" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+                        Hapus
                     </button>
+                    <div style="display: flex; gap: 10px;">
+                        <button type="button" class="btn-pill-action btn-pill-secondary"
+                            onclick="closeModalEditKas()">Batal</button>
+                        <button type="submit" class="btn-pill-action btn-pill-primary">
+                            <svg class="svg-icon-sm" viewBox="0 0 24 24">
+                                <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+                                <polyline points="17 21 17 13 7 13 7 21" />
+                                <polyline points="7 3 7 8 15 8" />
+                            </svg>
+                            Simpan Perubahan
+                        </button>
+                    </div>
                 </div>
             </form>
         </div>

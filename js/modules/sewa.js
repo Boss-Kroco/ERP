@@ -31,6 +31,9 @@ window.simpanKatalogAlatStorage = function() {
     try {
         localStorage.setItem('mafaza_katalog_alat', JSON.stringify(window.katalogAlat || []));
     } catch (e) {}
+    if (typeof window.pushCloudSyncState === 'function') {
+        window.pushCloudSyncState('katalog_alat', window.katalogAlat || []);
+    }
 };
 
 window.keranjangSewa = [];

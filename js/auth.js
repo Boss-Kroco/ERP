@@ -200,8 +200,13 @@ window.doLogin = function () {
             // Terapkan RBAC ke seluruh antarmuka & update profil header
             window.applyRolePermissions(window.currentUser);
 
-            // Muat data dashboard dan komponen aktif
-            if (typeof window.loadDashboardData === 'function') {
+            // Sinkronkan seluruh state & aktifkan real-time cloud sync (HP <-> Laptop)
+            if (typeof window.initRealtimeCloudSync === 'function') {
+                window.initRealtimeCloudSync();
+            }
+            if (typeof window.syncAllModulesFromCloud === 'function') {
+                window.syncAllModulesFromCloud('login');
+            } else if (typeof window.loadDashboardData === 'function') {
                 window.loadDashboardData();
             }
 

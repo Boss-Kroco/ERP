@@ -1116,25 +1116,28 @@ function loadDashboardData() {
             var elKas = document.getElementById('statHeroKas');
             var elBeban = document.getElementById('statHeroBeban');
             var elLaba = document.getElementById('statHeroLaba');
-            var realKasOperasional = (typeof window.getSaldoKasOperasional === 'function') 
-                ? window.getSaldoKasOperasional() 
-                : ((typeof d.saldoKas === 'number' && d.saldoKas > 0) ? d.saldoKas : 0);
+            var realKasOperasional = (typeof d.saldoKas === 'number' && (d.hasKasRecords || typeof window._currentSaldoKasOperasional !== 'number'))
+                ? d.saldoKas
+                : ((typeof window.getSaldoKasOperasional === 'function') ? window.getSaldoKasOperasional() : (Number(d.saldoKas) || 0));
+            if (typeof d.saldoKas === 'number' && d.hasKasRecords) {
+                window._currentSaldoKasOperasional = d.saldoKas;
+            }
 
             if (elOmzet) elOmzet.textContent = window.formatAppCurrency(d.omzet);
             if (elKas) elKas.textContent = window.formatAppCurrency(realKasOperasional);
             if (elBeban) elBeban.textContent = window.formatAppCurrency(d.pengeluaran);
             if (elLaba) elLaba.textContent = window.formatAppCurrency(d.labaBersih);
-            // Kalkulasi real stok dari data produk lokal (opsi 2)
+            // Kalkulasi real stok dari server stok_lokasi atau katalog produk
             var realGudang = 0;
             var realToko = 0;
-            if (window.catalogProducts && Array.isArray(window.catalogProducts)) {
+            if (d.stokGudangTotal !== undefined || d.stokEtalaseTotal !== undefined) {
+                realGudang = parseFloat(d.stokGudangTotal) || 0;
+                realToko = parseFloat(d.stokEtalaseTotal) || 0;
+            } else if (window.catalogProducts && Array.isArray(window.catalogProducts)) {
                 window.catalogProducts.forEach(function(p) {
                     realGudang += (parseFloat(p.stokGudang) || 0);
                     realToko += (parseFloat(p.stokEtalase) || 0);
                 });
-            } else if (d.stokGudangTotal !== undefined || d.stokEtalaseTotal !== undefined) {
-                realGudang = parseFloat(d.stokGudangTotal) || 0;
-                realToko = parseFloat(d.stokEtalaseTotal) || 0;
             }
             var txtG = realGudang.toLocaleString('id-ID');
             var txtT = realToko.toLocaleString('id-ID');
@@ -2551,6 +2554,9 @@ window.saveReceiptStoreSettings = function(settings) {
     try {
         localStorage.setItem('receiptStoreSettings', JSON.stringify(settings));
     } catch(e) {}
+    if (typeof window.pushCloudSyncState === 'function') {
+        window.pushCloudSyncState('receipt_settings', settings);
+    }
 };
 
 window.openSettingHeaderStruk = function() {
